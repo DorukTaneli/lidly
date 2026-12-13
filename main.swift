@@ -5,7 +5,7 @@ import SQLite3
 
 let home = FileManager.default.homeDirectoryForCurrentUser
 let defaults = UserDefaults.standard
-let login = home.appendingPathComponent("Library/LaunchAgents/local.tane.RemoteWake.plist")
+let login = home.appendingPathComponent("Library/LaunchAgents/local.tane.lidly.plist")
 func plugged() -> Bool {
     guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
           let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
@@ -71,7 +71,7 @@ final class Hold {
         if on && id == 0 {
             var handle: IOPMAssertionID = 0
             guard IOPMAssertionCreateWithName("PreventSystemSleep" as CFString, 255,
-                "Remote Wake - T3 session" as CFString, &handle) == kIOReturnSuccess else { return false }
+                "lidly - T3 session" as CFString, &handle) == kIOReturnSuccess else { return false }
             id = handle
         } else if !on && id != 0 { IOPMAssertionRelease(id); id = 0 }
         return true
@@ -97,7 +97,7 @@ if CommandLine.arguments.contains("--check") {
     exit(0)
 }
 
-final class RemoteWake: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu(), hold = Hold()
     var session = Session()
@@ -125,6 +125,10 @@ final class RemoteWake: NSObject, NSApplicationDelegate, NSMenuDelegate {
             precondition(!session.active && hold.id == 0)
             print("End session:", menu.items[1].title)
             exit(0)
+        }
+        // Preserve an active timed session when explicitly relaunched for an upgrade.
+        if CommandLine.arguments.contains("--resume-session") && plugged() {
+            session.until = timeNow() + 1800
         }
         tick()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
@@ -199,7 +203,7 @@ final class RemoteWake: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.button?.image = image
             item.button?.imagePosition = .imageLeading
             item.button?.title = label
-            item.button?.toolTip = "Remote Wake · " + title
+            item.button?.toolTip = "lidly · " + title
         }
         if menu.items.count >= 4 {
             menu.items[1].title = title; menu.items[2].title = status; menu.items[3].title = last
@@ -213,7 +217,7 @@ final class RemoteWake: NSObject, NSApplicationDelegate, NSMenuDelegate {
             r.target = self; r.tag = tag; r.isEnabled = enabled && tag != 0; menu.addItem(r); return r
         }
         menu.autoenablesItems = false
-        _ = row("Remote Wake"); _ = row(""); _ = row(""); _ = row("")
+        _ = row("lidly"); _ = row(""); _ = row(""); _ = row("")
         menu.addItem(.separator())
         _ = row("Keep Awake for 30 Minutes",30,ac)
         _ = row("Keep Awake for 1 Hour",60,ac)
@@ -223,7 +227,7 @@ final class RemoteWake: NSObject, NSApplicationDelegate, NSMenuDelegate {
         row("Automatic Wi-Fi Wake",2).state = automatic ? .on : .off
         row("Launch at Login",3).state = FileManager.default.fileExists(atPath:login.path) ? .on : .off
         menu.addItem(.separator())
-        _ = row("Quit Remote Wake",4)
+        _ = row("Quit lidly",4)
         tick()
     }
     @objc func choose(_ sender:NSMenuItem) {
@@ -236,7 +240,7 @@ final class RemoteWake: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do {
                 if FileManager.default.fileExists(atPath:login.path) { try FileManager.default.removeItem(at:login) }
                 else {
-                    let plist:[String:Any] = ["Label":"local.tane.RemoteWake","ProgramArguments":[Bundle.main.executablePath!],"RunAtLoad":true,"ProcessType":"Interactive"]
+                    let plist:[String:Any] = ["Label":"local.tane.lidly","ProgramArguments":[Bundle.main.executablePath!],"RunAtLoad":true,"ProcessType":"Interactive"]
                     try FileManager.default.createDirectory(at:login.deletingLastPathComponent(),withIntermediateDirectories:true)
                     try PropertyListSerialization.data(fromPropertyList:plist,format:.xml,options:0).write(to:login,options:.atomic)
                 }
@@ -251,7 +255,7 @@ final class RemoteWake: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 let app = NSApplication.shared
-let delegate = RemoteWake()
+let delegate = Lidly()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()

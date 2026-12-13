@@ -1,6 +1,19 @@
-# Remote Wake
+# lidly
 
-A native menu bar app for this Mac and its local T3 Code environment. No administrator access, network listener or system power setting changes are required.
+lidly is a macOS menu bar app that keeps your MacBook awake for remote T3 Code sessions with the lid closed. A Wi-Fi magic packet starts a 30-minute session on AC power. Active T3 jobs keep extending the timer.
+
+lidly requires no administrator access, network listener or system power setting changes.
+
+## Install
+
+With the Xcode Command Line Tools installed, run the following from the repository root.
+
+```sh
+./build.sh
+open "$HOME/Applications/lidly.app"
+```
+
+Choose **Launch at Login** from the menu bar if you want lidly to start when you sign in.
 
 ## Using it
 
@@ -16,6 +29,6 @@ During a session the app checks local T3 run status in read-only mode every two 
 
 ## Maintenance
 
-Source and build script are in this folder. Quit Remote Wake before rebuilding with `./build.sh`. Open the app in ~/Applications to start it again. The login item starts only this helper. It does not start T3 Code. The helper is locally ad-hoc signed.
+Source and build script are in this folder. Quit lidly before rebuilding with `./build.sh`. Open the app in ~/Applications to start it again. The login item starts only this helper. It does not start T3 Code. The helper is locally ad-hoc signed.
 
-To remove, uncheck Launch at Login in the menu, quit and move ~/Applications/Remote Wake.app to Trash. Optional preference cleanup uses `defaults delete local.tane.RemoteWake`.
+To remove, uncheck Launch at Login in the menu, quit and move ~/Applications/lidly.app to Trash. Optional preference cleanup uses `defaults delete local.tane.lidly`.

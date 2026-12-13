@@ -1,5 +1,5 @@
 # Local build products
-/RemoteWake
+/lidly
 *.app/
 .build/
 DerivedData/
