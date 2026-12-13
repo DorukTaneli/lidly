@@ -1,0 +1,11 @@
+# Local build products
+/RemoteWake
+*.app/
+.build/
+DerivedData/
+*.dSYM/
+
+# macOS and Xcode user files
+.DS_Store
+xcuserdata/
+*.xcuserstate
