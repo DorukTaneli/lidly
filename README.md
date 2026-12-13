@@ -1,6 +1,6 @@
 # lidly
 
-lidly is a macOS menu bar app that keeps your MacBook awake for remote T3 Code sessions with the lid closed. A Wi-Fi magic packet starts a 30-minute session on AC power. Active T3 jobs keep extending the timer.
+lidly is a macOS menu bar app that keeps your MacBook awake for remote T3 Code sessions with the lid closed. On AC power, a T3 job or a Wi-Fi magic packet starts a session automatically. After the last job finishes, lidly keeps the Mac awake for another 30 minutes.
 
 lidly requires no administrator access, network listener or system power setting changes.
 
@@ -17,15 +17,24 @@ Choose **Launch at Login** from the menu bar if you want lidly to start when you
 
 ## Using it
 
-Stay signed into macOS and leave T3 Code running with T3 Connect enabled. Keep the Mac on AC power and connected to home Wi-Fi. Close the lid, then use LuCI's broadcast Wake-on-LAN option with the active Wi-Fi address. If the private Wi-Fi address changes, check it with `ifconfig en0 | grep ether`. Allow about 20 seconds for the relay to reconnect.
+Keep the Mac plugged in and signed into macOS. Leave T3 Code running with T3 Connect enabled for phone access.
 
-The moon means standby. A bolt with minutes remaining means a timed session. T3 indicates a running task inside a session. The battery symbol means wake handling is suspended. Click the icon to check status, start a manual session, end a session or change startup preferences. Ending a session releases the sleep request. macOS decides when to sleep.
+- **Already working** — wait for **T3** beside the bolt in the menu bar before closing the lid. No wake packet is needed.
+- **Already sleeping** — use LuCI’s broadcast Wake-on-LAN option with the active Wi-Fi address. Check the address with `ifconfig en0 | grep ether` if it changes. Allow about 20 seconds for the relay to reconnect.
+- **Countdown** — the bolt shows minutes remaining after work finishes. A new task restarts the grace period. When it expires, lidly releases its request and macOS decides when to sleep.
+- **On battery** — unplugging cancels all holds, including indefinite ones. Reconnecting power while a job is active starts a new session.
+
+**End Session** releases the hold and ignores ongoing T3 activity until all jobs are idle. A new Wi-Fi wake can still start a session. **Pause Automation** turns off both automatic triggers until you choose **Resume Automation**, including across app restarts. Manual timers still work on AC power while paused. Use **End Session** to cancel a manual timer.
 
 ## How it works
 
 The app compares the continuous and awake clocks to detect sleep. On AC power after a wifibt wake it briefly requests PreventSystemSleep, then checks the recent kernel wake record for an Ethernet magic packet signature. The temporary request expires after 18 seconds if unconfirmed. This depends on macOS log format and access. It cannot authenticate the sender. A regular lid opening or unrelated wake does not start a 30-minute session.
 
-During a session the app checks local T3 run status in read-only mode every two seconds. A queued, preparing, starting or running job extends the remaining time to at least 30 minutes. Manual timed sessions use the same rule. A schema change or unavailable database can prevent extension. Check the T3 status in the menu. A stale running record could extend a session until you end it. Disconnecting AC power cancels the session. A new sleep resets the session. A manual session does not guarantee that physically closing the lid will be ignored. Use the Wi-Fi wake after closing it.
+While automation is enabled on AC power, lidly checks the local T3 database once per second in read-only mode. Queued, preparing, starting and running jobs in non-archived threads count as work. A job also extends a shorter manual timer. There is no time limit on active work. A stale running record could keep the Mac awake until you end the session. A schema change or unavailable database can prevent detection. Check the T3 status in the menu.
+
+## Checks
+
+After building, run `./lidly --check` to test the timer and power rules and briefly acquire a real sleep assertion. Run `./lidly --menu-test` to exercise the menu controls without saving preference changes.
 
 ## Maintenance
 

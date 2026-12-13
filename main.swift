@@ -57,14 +57,45 @@ func confirmWake(_ range: [String]) -> Bool {
     return task.terminationStatus == 0 && magicPacket(String(decoding: data, as: UTF8.self))
 }
 struct Session {
-    var until = 0.0
+    static let grace: Double = 30 * 60
+    var manualUntil = 0.0
+    var automaticUntil = 0.0
+    private var wasWorking = false
+    private var suppressUntilIdle = false
+    var until: Double { max(manualUntil, automaticUntil) }
     var active: Bool { until > 0 }
-    mutating func update(_ now: Double, ac: Bool, busy: Bool) {
-        guard ac && active else { until = 0; return }
-        if busy { until = max(until, now + 1800) }
-        if now >= until { until = 0 }
+
+    mutating func allowRestart() { suppressUntilIdle = false }
+
+    mutating func resetTimers() {
+        manualUntil = 0
+        automaticUntil = 0
+        wasWorking = false
+    }
+
+    mutating func end(busy: Bool?) {
+        self = Session()
+        // An explicitly ended session must not restart on the next poll.
+        suppressUntilIdle = busy != false
+    }
+
+    mutating func update(_ now: Double, ac: Bool, automatic: Bool, busy: Bool?) {
+        if busy == false { suppressUntilIdle = false }
+        if !ac || now >= manualUntil { manualUntil = 0 }
+        guard ac && automatic else {
+            automaticUntil = 0
+            wasWorking = false
+            return
+        }
+        if !suppressUntilIdle && (busy == true || wasWorking) {
+            automaticUntil = now + Self.grace
+        }
+        // A missing database must not renew a hold indefinitely.
+        wasWorking = busy == true
+        if now >= automaticUntil { automaticUntil = 0 }
     }
 }
+
 final class Hold {
     var id: IOPMAssertionID = 0
     func set(_ on: Bool) -> Bool {
@@ -79,13 +110,29 @@ final class Hold {
     deinit { _ = set(false) }
 }
 if CommandLine.arguments.contains("--check") {
-    var s = Session(until: 1800)
-    s.update(1799, ac: true, busy: true); precondition(s.until == 3599)
-    s.update(3598, ac: true, busy: false); precondition(s.active)
-    s.update(3599, ac: true, busy: false); precondition(!s.active)
-    s.update(3600, ac: true, busy: true); precondition(!s.active)
-    s.until = .infinity; s.update(0, ac: false, busy: true); precondition(!s.active)
+    var s = Session()
+    func sample(_ now: Double, _ busy: Bool?, ac: Bool = true, automatic: Bool = true) {
+        s.update(now, ac: ac, automatic: automatic, busy: busy)
+    }
+    sample(0, false); precondition(!s.active)
+    sample(1, true); precondition(s.until == 1801)
+    sample(1700, true); sample(1701, false); precondition(s.until == 3501)
+    sample(3500, false); precondition(s.active)
+    sample(3501, false); precondition(!s.active)
+    sample(3600, true); s.end(busy: true)
+    sample(3601, nil); sample(3602, true); precondition(!s.active)
+    sample(3603, false); sample(3604, true); precondition(s.active)
+    sample(3605, true, automatic: false); precondition(!s.active)
+    s.manualUntil = .infinity
+    sample(3606, true, automatic: false); precondition(s.until.isInfinite)
+    sample(3607, true, ac: false); precondition(!s.active)
+    sample(3608, true); precondition(s.active)
+    sample(3609, nil); sample(5409, nil); precondition(!s.active)
+    s.automaticUntil = 7210
+    sample(5410, false); precondition(s.active)
+    sample(7210, false); precondition(!s.active)
     precondition(!magicPacket("wifibt"))
+    precondition(magicPacket("<0842ffffffffffff010203040506010203040506>"))
     let h = Hold()
     precondition(h.set(true) && h.id != 0)
     print("Timer, battery, standby OK. AC:", plugged(), "T3 active:", t3Busy() as Any, "assertion:", h.id)
@@ -104,8 +151,9 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var ac = plugged(), busy: Bool? = nil
     var automatic = !defaults.bool(forKey:"disabled")
     var lastSleep = sleepClock()
-    var nextCheck = 0.0, verifying = 0.0, generation = 0
-    var last = defaults.string(forKey:"last") ?? "Waiting for first Wi-Fi wake"
+    var verifying = 0.0, generation = 0
+    var powerSource: CFRunLoopSource?
+    var last = defaults.string(forKey:"last") ?? "Ready"
     var failure = false
     var timer: Timer?
     var previous = ""
@@ -115,21 +163,38 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         item.menu = menu; menu.delegate = self
         if CommandLine.arguments.contains("--menu-test") {
+            automatic = true
             menuNeedsUpdate(menu)
             precondition(item.button?.image != nil && menu.items.count == 14)
-            precondition(hold.id == 0)
-            choose(menu.item(withTag:30)!)
-            precondition(session.active && hold.id != 0 && item.button?.image != nil)
-            print("Menu:", menu.items[1].title, menu.items[2].title)
-            choose(menu.item(withTag:1)!)
+            if ac && busy == true { precondition(session.active && hold.id != 0) }
+            print("Startup:", menu.items[1].title, menu.items[2].title)
+            choose(menu.item(withTag:2)!)
             precondition(!session.active && hold.id == 0)
-            print("End session:", menu.items[1].title)
+            if ac {
+                choose(menu.item(withTag:30)!)
+                precondition(session.active && hold.id != 0)
+                choose(menu.item(withTag:1)!)
+                precondition(!session.active && hold.id == 0)
+            }
+            choose(menu.item(withTag:2)!)
+            if ac && busy == true {
+                precondition(session.active && hold.id != 0)
+                choose(menu.item(withTag:1)!)
+                tick()
+                precondition(!session.active && hold.id == 0)
+            }
+            print("Pause, manual controls, resume and end OK")
             exit(0)
         }
         // Preserve an active timed session when explicitly relaunched for an upgrade.
         if CommandLine.arguments.contains("--resume-session") && plugged() {
-            session.until = timeNow() + 1800
+            session.automaticUntil = timeNow() + Session.grace
         }
+        powerSource = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            Unmanaged<Lidly>.fromOpaque(context).takeUnretainedValue().tick()
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
+        if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .commonModes) }
         tick()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         t.tolerance = 0.15
@@ -141,8 +206,9 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !CommandLine.arguments.contains("--menu-test") { defaults.set(last,forKey:"last") }
         NSLog("%@",event)
     }
-    func clear() {
-        generation += 1; verifying = 0; session = Session(); _ = hold.set(false)
+    func cancelVerification() {
+        generation += 1
+        verifying = 0
     }
     func checkWake(_ now: Double) {
         generation += 1
@@ -155,8 +221,8 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if found {
                     DispatchQueue.main.async {
                         guard self.generation == token, self.verifying > timeNow(), plugged() else { return }
-                        self.verifying = 0; self.nextCheck = 0
-                        self.session.until = timeNow() + 1800
+                        self.verifying = 0
+                        self.session.automaticUntil = timeNow() + Session.grace
                         self.record("Wi-Fi wake")
                         self.tick()
                     }
@@ -169,29 +235,29 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = timeNow(), slept = sleepClock()
         let woke = slept - lastSleep > 1
         lastSleep = slept
-        if woke { clear(); nextCheck = 0 }
-        if now >= nextCheck || verifying > 0 {
-            ac = plugged()
-            if session.active || tracking || woke { busy = t3Busy() }
-            nextCheck = now + (session.active ? 2 : 5)
+        ac = plugged()
+        if verifying > 0 && (woke || !ac || !automatic) { cancelVerification() }
+        if woke {
+            session.resetTimers()
+            if ac && automatic && wakeReason().contains("wifibt") { checkWake(now) }
         }
-        if !ac { clear() }
-        if woke && ac && automatic && wakeReason().contains("wifibt") { checkWake(now) }
-        if verifying > 0 && now >= verifying { clear(); record("Wake unconfirmed") }
+        if verifying > 0 && now >= verifying { cancelVerification(); record("Wake unconfirmed") }
+        busy = (ac && automatic) || tracking ? t3Busy() : nil
         let wasActive = session.active
-        session.update(now, ac: ac, busy: busy == true)
-        if wasActive && !session.active { record("Timer ended") }
+        session.update(now, ac: ac, automatic: automatic, busy: busy)
+        if !wasActive && session.active { record("T3 session") }
+        if wasActive && !session.active { record(ac ? "Timer ended" : "Power disconnected") }
         failure = !hold.set(session.active || verifying > 0)
         render(now)
     }
     func render(_ now: Double) {
-        var symbol = "moon.zzz", label = "", title = automatic ? "Standby" : "Automatic wake off"
+        var symbol = "moon.zzz", label = "", title = automatic ? "Standby" : "Automation paused"
         if failure { symbol = "exclamationmark.triangle"; title = "Sleep prevention failed" }
         else if !ac { symbol = "battery.50"; title = "On battery · paused" }
         else if verifying > 0 { symbol = "wifi"; title = "Checking Wi-Fi wake…" }
         else if session.active {
             symbol = "bolt.circle.fill"
-            if busy == true { label = " T3"; title = "T3 working · sleep prevented" }
+            if automatic && busy == true && session.automaticUntil > 0 { label = " T3"; title = "T3 working · sleep prevented" }
             else if session.until.isInfinite { label = " ∞"; title = "Awake until stopped" }
             else { label = " \(Int(ceil((session.until-now)/60)))m"; title = "Awake ·\(label) remaining" }
         } else if !automatic { symbol = "pause.circle" }
@@ -207,11 +273,14 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if menu.items.count >= 4 {
             menu.items[1].title = title; menu.items[2].title = status; menu.items[3].title = last
+            menu.item(withTag:1)?.isEnabled = session.active || verifying > 0
+            for tag in [30,60,99] { menu.item(withTag:tag)?.isEnabled = ac }
         }
     }
     func menuNeedsUpdate(_ menu:NSMenu) {
         menu.removeAllItems()
-        ac = plugged(); busy = t3Busy()
+        tracking = true
+        ac = plugged()
         func row(_ title:String,_ tag:Int = 0,_ enabled:Bool = true) -> NSMenuItem {
             let r = NSMenuItem(title:title,action:tag == 0 ? nil : #selector(choose(_:)),keyEquivalent:"")
             r.target = self; r.tag = tag; r.isEnabled = enabled && tag != 0; menu.addItem(r); return r
@@ -224,7 +293,7 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = row("Keep Awake Indefinitely",99,ac)
         _ = row("End Session",1,session.active || verifying > 0)
         menu.addItem(.separator())
-        row("Automatic Wi-Fi Wake",2).state = automatic ? .on : .off
+        _ = row(automatic ? "Pause Automation" : "Resume Automation",2)
         row("Launch at Login",3).state = FileManager.default.fileExists(atPath:login.path) ? .on : .off
         menu.addItem(.separator())
         _ = row("Quit lidly",4)
@@ -232,10 +301,21 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func choose(_ sender:NSMenuItem) {
         switch sender.tag {
-        case 1: clear(); record("Session ended")
+        case 1:
+            cancelVerification()
+            session.end(busy: t3Busy())
+            record("Session ended")
         case 2:
-            automatic.toggle(); defaults.set(!automatic,forKey:"disabled")
-            if verifying > 0 { clear() }
+            automatic.toggle()
+            if automatic { session.allowRestart() }
+            if !CommandLine.arguments.contains("--menu-test") {
+                defaults.set(!automatic,forKey:"disabled")
+            }
+            if !automatic {
+                cancelVerification()
+                session.automaticUntil = 0
+                record("Automation paused")
+            }
         case 3:
             do {
                 if FileManager.default.fileExists(atPath:login.path) { try FileManager.default.removeItem(at:login) }
@@ -247,8 +327,9 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } catch { NSAlert(error:error).runModal() }
         case 4: NSApp.terminate(nil)
         default:
-            clear(); nextCheck = 0
-            session.until = sender.tag == 99 ? .infinity : timeNow() + Double(sender.tag * 60)
+            cancelVerification()
+            session = Session()
+            session.manualUntil = sender.tag == 99 ? .infinity : timeNow() + Double(sender.tag * 60)
             record("Manual session")
         }
         tick()
