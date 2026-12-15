@@ -5,7 +5,7 @@ import SQLite3
 
 let home = FileManager.default.homeDirectoryForCurrentUser
 let defaults = UserDefaults.standard
-let loginLabel = "local.tane.lidly"
+let loginLabel = Bundle.main.bundleIdentifier ?? "local.tane.lidly"
 let login = home.appendingPathComponent("Library/LaunchAgents/\(loginLabel).plist")
 let brewExecutable = Bundle.main.object(forInfoDictionaryKey:"LidlyLoginExecutable") as? String
 
@@ -27,6 +27,12 @@ func migrateLoginItem(_ file: URL, to executable: String) throws {
           plist["RunAtLoad"] as? Bool == true else { return }
     plist["ProgramArguments"] = [executable]
     try PropertyListSerialization.data(fromPropertyList:plist, format:.xml, options:0).write(to:file, options:.atomic)
+}
+
+func realPath(_ path: String?) -> String? {
+    guard let path, let resolved = realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
 }
 
 func plugged() -> Bool {
@@ -119,6 +125,41 @@ struct Session {
     }
 }
 
+extension Session {
+    var handoff: [String] { [String(manualUntil), String(automaticUntil), String(wasWorking), String(suppressUntilIdle)] }
+    init?(handoff a: [String]) {
+        guard a.count == 4, let m = Double(a[0]), let u = Double(a[1]), let w = Bool(a[2]), let s = Bool(a[3]),
+              m >= 0, u >= 0, u.isFinite else { return nil }
+        self.init()
+        manualUntil = m; automaticUntil = u; wasWorking = w; suppressUntilIdle = s
+    }
+}
+
+// `--takeover <old pid> <session>` is passed to a newly installed copy that replaces a running one.
+struct Handoff {
+    static let notification = Notification.Name(loginLabel + ".takeover")
+    let pid: pid_t, session: Session
+    init?(_ arguments: [String]) {
+        guard let i = arguments.firstIndex(of:"--takeover"), arguments.count >= i + 6,
+              let pid = pid_t(arguments[i+1]), let session = Session(handoff:Array(arguments[i+2...i+5])) else { return nil }
+        self.pid = pid; self.session = session
+    }
+}
+
+// Notices when Homebrew points the opt link at a different build than the one running.
+struct Upgrade {
+    static let settle = 3.0, timeout = 15.0
+    private var seen: String?, seenAt = 0.0
+    private(set) var failed: String?
+    mutating func target(_ resolved: String?, current: String, now: Double) -> String? {
+        guard let resolved, resolved != current, resolved != failed,
+              FileManager.default.isExecutableFile(atPath:resolved) else { seen = nil; return nil }
+        if seen != resolved { seen = resolved; seenAt = now }
+        return now - seenAt >= Self.settle ? resolved : nil
+    }
+    mutating func fail(_ target: String) { failed = target; seen = nil }
+}
+
 final class Hold {
     var id: IOPMAssertionID = 0
     func set(_ on: Bool) -> Bool {
@@ -165,6 +206,19 @@ if CommandLine.arguments.contains("--check") {
     s.automaticUntil = 7210
     sample(5410, false); precondition(s.active)
     sample(7210, false); precondition(!s.active)
+    s = Session(); sample(7300, true); s.end(busy: true); s.manualUntil = .infinity
+    let copy = Session(handoff: s.handoff)!
+    precondition(copy.handoff == s.handoff && copy.until.isInfinite)
+    let h1 = Handoff(["x","--takeover","42"] + s.handoff)!
+    precondition(h1.pid == 42 && h1.session.handoff == s.handoff)
+    precondition(Handoff(["--takeover","42","1","nan","false","false"]) == nil && Handoff(["--takeover","1"]) == nil)
+    var u = Upgrade(), sh = "/bin/sh"
+    precondition(u.target(sh, current: sh, now: 0) == nil && u.target(nil, current: "/a", now: 0) == nil)
+    precondition(u.target(sh, current: "/a", now: 0) == nil && u.target(sh, current: "/a", now: 2) == nil)
+    precondition(u.target(sh, current: "/a", now: 3) == sh)
+    precondition(u.target("/missing", current: "/a", now: 4) == nil && u.target(sh, current: "/a", now: 6) == nil)
+    u.fail(sh); precondition(u.target(sh, current: "/a", now: 20) == nil)
+    precondition(realPath("/tmp") == "/private/tmp" && realPath("/missing") == nil)
     precondition(!magicPacket("wifibt"))
     precondition(magicPacket("<0842ffffffffffff010203040506010203040506>"))
     let h = Hold()
@@ -192,6 +246,10 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var timer: Timer?
     var previous = ""
     var tracking = false
+    var upgrade = Upgrade(), handoffTarget: String?, handoffDeadline = 0.0
+    var replacement: NSRunningApplication?
+    var readyPID: pid_t?
+    let currentExecutable = realPath(Bundle.main.executablePath)
     func menuWillOpen(_ menu:NSMenu) { tracking = true }
     func menuDidClose(_ menu:NSMenu) { tracking = false }
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -227,6 +285,10 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do { try migrateLoginItem(login, to:brewExecutable) }
             catch { NSLog("Could not update lidly login item: %@", error.localizedDescription) }
         }
+        if let handoff { session = handoff.session }
+        DistributedNotificationCenter.default().addObserver(self, selector:#selector(handoffReady(_:)),
+            name:Handoff.notification, object:String(ProcessInfo.processInfo.processIdentifier),
+            suspensionBehavior:.deliverImmediately)
         // Preserve an active timed session when explicitly relaunched for an upgrade.
         if CommandLine.arguments.contains("--resume-session") && plugged() {
             session.automaticUntil = timeNow() + Session.grace
@@ -240,6 +302,79 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         t.tolerance = 0.15
         RunLoop.main.add(t, forMode: .common); timer = t
+        // Tell the copy being replaced that this one now holds any needed assertion.
+        if let handoff, !failure {
+            DistributedNotificationCenter.default().postNotificationName(Handoff.notification,
+                object:String(handoff.pid), userInfo:["pid": ProcessInfo.processInfo.processIdentifier], deliverImmediately:true)
+        }
+    }
+    func checkUpgrade(_ now: Double) {
+        if handoffDeadline > 0 {
+            if now >= handoffDeadline { failHandoff() }
+            return
+        }
+        guard !tracking, verifying == 0, let brewExecutable, let currentExecutable,
+              let target = upgrade.target(realPath(brewExecutable), current:currentExecutable, now:now) else { return }
+        let app = URL(fileURLWithPath:target).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        config.addsToRecentItems = false
+        config.arguments = ["--takeover", String(ProcessInfo.processInfo.processIdentifier)] + session.handoff
+        // Freeze controls on the retiring copy once its session has been captured.
+        item.button?.isEnabled = false
+        handoffTarget = target
+        handoffDeadline = now + Upgrade.timeout
+        NSLog("Handing off to %@", target)
+        NSWorkspace.shared.openApplication(at:app, configuration:config) { launched, error in
+            DispatchQueue.main.async {
+                guard self.handoffTarget == target else {
+                    // A timed-out launch may finish after the old copy resumed.
+                    launched?.forceTerminate()
+                    return
+                }
+                guard let launched else {
+                    NSLog("Update launch failed: %@", error?.localizedDescription ?? "unknown error")
+                    self.failHandoff()
+                    return
+                }
+                self.replacement = launched
+                self.finishHandoffIfReady()
+            }
+        }
+    }
+    func failHandoff() {
+        // Only stop the replacement we launched. Keep the existing sleep hold.
+        // An unresponsive app may never reach the LaunchServices completion handler.
+        if let replacement {
+            replacement.forceTerminate()
+        } else if let handoffTarget {
+            let bundle = URL(fileURLWithPath: handoffTarget).deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent()
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier:loginLabel)
+                where app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+                    && app.bundleURL?.path == bundle.path {
+                app.forceTerminate()
+            }
+        }
+        replacement = nil
+        readyPID = nil
+        if let handoffTarget { upgrade.fail(handoffTarget) }
+        handoffTarget = nil; handoffDeadline = 0
+        item.button?.isEnabled = true
+        record("Update needs restart")
+    }
+    @objc func handoffReady(_ note: Notification) {
+        guard handoffDeadline > 0 else { return }
+        readyPID = note.userInfo?["pid"] as? pid_t
+        finishHandoffIfReady()
+    }
+    // LaunchServices completion and the ready notification can arrive in either order.
+    func finishHandoffIfReady() {
+        guard let replacement, !replacement.isTerminated, readyPID == replacement.processIdentifier else { return }
+        handoffDeadline = 0
+        NSApp.terminate(nil)
     }
     func applicationWillTerminate(_ note: Notification) { _ = hold.set(false) }
     func record(_ event: String) {
@@ -290,6 +425,7 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if wasActive && !session.active { record(ac ? "Timer ended" : "Power disconnected") }
         failure = !hold.set(session.active || verifying > 0)
         render(now)
+        checkUpgrade(now)
     }
     func render(_ now: Double) {
         let icon = LidlyIcon.status(failed: failure, holding: hold.id != 0)
@@ -373,11 +509,14 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 let app = NSApplication.shared
+let handoff = Handoff(CommandLine.arguments)
 // A login launch and a manual launch must not create two menu items or sleep holds.
+// Only the copy being replaced may still be running during an update takeover.
 if !CommandLine.arguments.contains("--menu-test"), let id = Bundle.main.bundleIdentifier {
     let me = ProcessInfo.processInfo.processIdentifier
     if NSRunningApplication.runningApplications(withBundleIdentifier:id).contains(where: {
-        $0.processIdentifier != me && !$0.isTerminated && ($0.isFinishedLaunching || $0.processIdentifier < me)
+        $0.processIdentifier != me && $0.processIdentifier != handoff?.pid && !$0.isTerminated
+            && ($0.isFinishedLaunching || $0.processIdentifier < me)
     }) { exit(0) }
 }
 let delegate = Lidly()

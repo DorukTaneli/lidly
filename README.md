@@ -36,18 +36,9 @@ After a Wi-Fi wake, lidly briefly prevents sleep while checking macOS kernel log
 
 </details>
 
-## Update or uninstall
-
-Quit lidly before updating, then run
-
-```sh
-brew update && brew upgrade lidly
-lidly
-```
+## Uninstall
 
 To uninstall, turn off **Launch at Login** if enabled, choose **Quit lidly**, then run `brew uninstall lidly`.
-
-If you already uninstalled, remove the leftover login item with `rm -f ~/Library/LaunchAgents/local.tane.lidly.plist`. To forget saved preferences too, run `defaults delete local.tane.lidly`.
 
 <details>
 <summary>Build and test from source</summary>
