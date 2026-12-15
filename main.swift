@@ -5,7 +5,30 @@ import SQLite3
 
 let home = FileManager.default.homeDirectoryForCurrentUser
 let defaults = UserDefaults.standard
-let login = home.appendingPathComponent("Library/LaunchAgents/local.tane.lidly.plist")
+let loginLabel = "local.tane.lidly"
+let login = home.appendingPathComponent("Library/LaunchAgents/\(loginLabel).plist")
+let brewExecutable = Bundle.main.object(forInfoDictionaryKey:"LidlyLoginExecutable") as? String
+
+func writeLoginItem(_ file: URL, executable: String) throws {
+    let plist: [String:Any] = ["Label":loginLabel, "ProgramArguments":[executable],
+                               "RunAtLoad":true, "ProcessType":"Interactive"]
+    try FileManager.default.createDirectory(at:file.deletingLastPathComponent(), withIntermediateDirectories:true)
+    try PropertyListSerialization.data(fromPropertyList:plist, format:.xml, options:0).write(to:file, options:.atomic)
+}
+
+// Only migrate lidly's original manual install. Never opt a user into login on launch.
+func migrateLoginItem(_ file: URL, to executable: String) throws {
+    guard FileManager.default.fileExists(atPath:file.path) else { return }
+    let data = try Data(contentsOf:file)
+    let old = home.appendingPathComponent("Applications/lidly.app/Contents/MacOS/lidly").path
+    guard var plist = try PropertyListSerialization.propertyList(from:data, format:nil) as? [String:Any],
+          plist["Label"] as? String == loginLabel,
+          plist["ProgramArguments"] as? [String] == [old],
+          plist["RunAtLoad"] as? Bool == true else { return }
+    plist["ProgramArguments"] = [executable]
+    try PropertyListSerialization.data(fromPropertyList:plist, format:.xml, options:0).write(to:file, options:.atomic)
+}
+
 func plugged() -> Bool {
     guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
           let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
@@ -110,6 +133,17 @@ final class Hold {
     deinit { _ = set(false) }
 }
 if CommandLine.arguments.contains("--check") {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let file = directory.appendingPathComponent("login.plist")
+    let target = "/opt/test/lidly"
+    try migrateLoginItem(file, to:target)
+    precondition(!FileManager.default.fileExists(atPath:file.path))
+    try writeLoginItem(file, executable:home.appendingPathComponent("Applications/lidly.app/Contents/MacOS/lidly").path)
+    try migrateLoginItem(file, to:target)
+    try migrateLoginItem(file, to:"/other")
+    let contents = try PropertyListSerialization.propertyList(from:Data(contentsOf:file), format:nil) as? [String:Any]
+    precondition(contents?["ProgramArguments"] as? [String] == [target])
+    try FileManager.default.removeItem(at:directory)
     var s = Session()
     func sample(_ now: Double, _ busy: Bool?, ac: Bool = true, automatic: Bool = true) {
         s.update(now, ac: ac, automatic: automatic, busy: busy)
@@ -188,6 +222,10 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             print("Pause, manual controls, resume and end OK")
             exit(0)
+        }
+        if let brewExecutable {
+            do { try migrateLoginItem(login, to:brewExecutable) }
+            catch { NSLog("Could not update lidly login item: %@", error.localizedDescription) }
         }
         // Preserve an active timed session when explicitly relaunched for an upgrade.
         if CommandLine.arguments.contains("--resume-session") && plugged() {
@@ -322,14 +360,7 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case 3:
             do {
                 if FileManager.default.fileExists(atPath:login.path) { try FileManager.default.removeItem(at:login) }
-                else {
-                    // Homebrew supplies a stable path through its opt symlink across upgrades.
-                    let executable = Bundle.main.object(forInfoDictionaryKey:"LidlyLoginExecutable") as? String
-                        ?? Bundle.main.executablePath!
-                    let plist:[String:Any] = ["Label":"local.tane.lidly","ProgramArguments":[executable],"RunAtLoad":true,"ProcessType":"Interactive"]
-                    try FileManager.default.createDirectory(at:login.deletingLastPathComponent(),withIntermediateDirectories:true)
-                    try PropertyListSerialization.data(fromPropertyList:plist,format:.xml,options:0).write(to:login,options:.atomic)
-                }
+                else { try writeLoginItem(login, executable:brewExecutable ?? Bundle.main.executablePath!) }
             } catch { NSAlert(error:error).runModal() }
         case 4: NSApp.terminate(nil)
         default:
@@ -342,6 +373,13 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 let app = NSApplication.shared
+// A login launch and a manual launch must not create two menu items or sleep holds.
+if !CommandLine.arguments.contains("--menu-test"), let id = Bundle.main.bundleIdentifier {
+    let me = ProcessInfo.processInfo.processIdentifier
+    if NSRunningApplication.runningApplications(withBundleIdentifier:id).contains(where: {
+        $0.processIdentifier != me && !$0.isTerminated && ($0.isFinishedLaunching || $0.processIdentifier < me)
+    }) { exit(0) }
+}
 let delegate = Lidly()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

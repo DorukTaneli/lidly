@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h}"
-bundle="${1:-$HOME/Applications/lidly.app}"
+bundle="${1:-.build/lidly.app}"
 mkdir -p "$bundle/Contents/MacOS"
 mkdir -p "$bundle/Contents/Resources"
 tmp=$(mktemp -d)
