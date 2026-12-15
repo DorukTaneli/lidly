@@ -65,3 +65,5 @@ The build produces a locally signed app in `.build/lidly.app`. Quit any running 
 To uninstall, turn off **Launch at Login** if enabled, choose **Quit lidly**, then run `brew uninstall lidly`.
 
 </details>
+
+[MIT License](LICENSE) · [Branding guidelines](BRANDING.md)

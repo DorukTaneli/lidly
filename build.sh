@@ -4,6 +4,7 @@ cd "${0:A:h}"
 bundle="${1:-.build/lidly.app}"
 mkdir -p "$bundle/Contents/MacOS"
 mkdir -p "$bundle/Contents/Resources"
+install -m 644 LICENSE BRANDING.md "$bundle/Contents/Resources/"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/lidly.iconset"
