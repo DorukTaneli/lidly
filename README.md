@@ -6,6 +6,21 @@ lidly requires no administrator access, network listener or system power setting
 
 ## Install
 
+Install with [Homebrew](https://brew.sh) on macOS, then start lidly from Terminal.
+
+```sh
+brew install doruktaneli/tap/lidly
+lidly
+```
+
+Homebrew builds the app locally using Apple's Command Line Tools. The `lidly` command opens the menu bar app. Choose **Launch at Login** to start it automatically.
+
+If switching from a local build, turn off **Launch at Login** in the old copy and quit it first. Enable it again in the Homebrew copy.
+
+Quit lidly before updating with `brew upgrade lidly`, then run `lidly` again. To uninstall, turn off **Launch at Login**, quit lidly and run `brew uninstall lidly`.
+
+### Build manually
+
 With the Xcode Command Line Tools installed, run the following from the repository root.
 
 ```sh
@@ -40,4 +55,4 @@ After building, run `./lidly --check` to test the timer and power rules and brie
 
 Source and build script are in this folder. Quit lidly before rebuilding with `./build.sh`. Open the app in ~/Applications to start it again. The login item starts only this helper. It does not start T3 Code. The helper is locally ad-hoc signed.
 
-To remove, uncheck Launch at Login in the menu, quit and move ~/Applications/lidly.app to Trash. Optional preference cleanup uses `defaults delete local.tane.lidly`.
+To remove a manual build, uncheck Launch at Login in the menu, quit and move ~/Applications/lidly.app to Trash. Optional preference cleanup uses `defaults delete local.tane.lidly`.

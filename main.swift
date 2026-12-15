@@ -320,7 +320,10 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do {
                 if FileManager.default.fileExists(atPath:login.path) { try FileManager.default.removeItem(at:login) }
                 else {
-                    let plist:[String:Any] = ["Label":"local.tane.lidly","ProgramArguments":[Bundle.main.executablePath!],"RunAtLoad":true,"ProcessType":"Interactive"]
+                    // Homebrew supplies a stable path through its opt symlink across upgrades.
+                    let executable = Bundle.main.object(forInfoDictionaryKey:"LidlyLoginExecutable") as? String
+                        ?? Bundle.main.executablePath!
+                    let plist:[String:Any] = ["Label":"local.tane.lidly","ProgramArguments":[executable],"RunAtLoad":true,"ProcessType":"Interactive"]
                     try FileManager.default.createDirectory(at:login.deletingLastPathComponent(),withIntermediateDirectories:true)
                     try PropertyListSerialization.data(fromPropertyList:plist,format:.xml,options:0).write(to:login,options:.atomic)
                 }
