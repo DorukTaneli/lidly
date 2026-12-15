@@ -1,4 +1,4 @@
-<h1 align="center"><img src="assets/lidly.png" width="56" height="56" align="center" alt=""> lidly</h1>
+<h1 align="center"><img src="assets/lidly.png" width="56" height="56" align="absmiddle" alt=""> lidly</h1>
 
 lidly is a macOS menu bar app that keeps your MacBook awake for remote T3 Code sessions with the lid closed. On AC power, a T3 job or a Wi-Fi magic packet starts a session automatically. After the last job finishes, lidly keeps the Mac awake for another 30 minutes.
 
