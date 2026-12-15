@@ -32,11 +32,13 @@ Choose **Launch at Login** from the menu bar if you want lidly to start when you
 
 ## Using it
 
+The **crescent** means lidly is on standby or paused. The **sun** means lidly is preventing sleep, including during a Wi-Fi wake check. An **exclamation mark** means sleep prevention failed. Open the menu for details.
+
 Keep the Mac plugged in and signed into macOS. Leave T3 Code running with T3 Connect enabled for phone access.
 
-- **Already working** — wait for **T3** beside the bolt in the menu bar before closing the lid. No wake packet is needed.
+- **Already working** — wait for **T3** beside the sun in the menu bar before closing the lid. No wake packet is needed.
 - **Already sleeping** — use LuCI’s broadcast Wake-on-LAN option with the active Wi-Fi address. Check the address with `ifconfig en0 | grep ether` if it changes. Allow about 20 seconds for the relay to reconnect.
-- **Countdown** — the bolt shows minutes remaining after work finishes. A new task restarts the grace period. When it expires, lidly releases its request and macOS decides when to sleep.
+- **Countdown** — the number beside the sun shows minutes remaining after work finishes. A new task restarts the grace period. When it expires, lidly releases its request and macOS decides when to sleep.
 - **On battery** — unplugging cancels all holds, including indefinite ones. Reconnecting power while a job is active starts a new session.
 
 **End Session** releases the hold and ignores ongoing T3 activity until all jobs are idle. A new Wi-Fi wake can still start a session. **Pause Automation** turns off both automatic triggers until you choose **Resume Automation**, including across app restarts. Manual timers still work on AC power while paused. Use **End Session** to cancel a manual timer.

@@ -165,7 +165,10 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--menu-test") {
             automatic = true
             menuNeedsUpdate(menu)
-            precondition(item.button?.image != nil && menu.items.count == 14)
+            precondition(item.button?.image?.isTemplate == true && menu.items.count == 14)
+            precondition(LidlyIcon.status(failed: false, holding: false) == .crescent)
+            precondition(LidlyIcon.status(failed: false, holding: true) == .sun)
+            precondition(LidlyIcon.status(failed: true, holding: false) == .warning)
             if ac && busy == true { precondition(session.active && hold.id != 0) }
             print("Startup:", menu.items[1].title, menu.items[2].title)
             choose(menu.item(withTag:2)!)
@@ -251,21 +254,21 @@ final class Lidly: NSObject, NSApplicationDelegate, NSMenuDelegate {
         render(now)
     }
     func render(_ now: Double) {
-        var symbol = "moon.zzz", label = "", title = automatic ? "Standby" : "Automation paused"
-        if failure { symbol = "exclamationmark.triangle"; title = "Sleep prevention failed" }
-        else if !ac { symbol = "battery.50"; title = "On battery · paused" }
-        else if verifying > 0 { symbol = "wifi"; title = "Checking Wi-Fi wake…" }
+        let icon = LidlyIcon.status(failed: failure, holding: hold.id != 0)
+        var label = "", title = automatic ? "Standby" : "Automation paused"
+        if failure { title = "Sleep prevention failed" }
+        else if !ac { title = "On battery · paused" }
+        else if verifying > 0 { title = "Checking Wi-Fi wake…" }
         else if session.active {
-            symbol = "bolt.circle.fill"
             if automatic && busy == true && session.automaticUntil > 0 { label = " T3"; title = "T3 working · sleep prevented" }
             else if session.until.isInfinite { label = " ∞"; title = "Awake until stopped" }
             else { label = " \(Int(ceil((session.until-now)/60)))m"; title = "Awake ·\(label) remaining" }
-        } else if !automatic { symbol = "pause.circle" }
+        }
         let status = "T3 Code · " + (busy.map { $0 ? "working" : "idle" } ?? "status unavailable")
-        let key = title + status + last + symbol + label
+        let key = title + status + last + label
         if previous != key {
             previous = key
-            let image = NSImage(systemSymbolName:symbol,accessibilityDescription:title)
+            let image = icon.menuImage(description: title)
             item.button?.image = image
             item.button?.imagePosition = .imageLeading
             item.button?.title = label

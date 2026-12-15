@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>lidly</string>
+<key>CFBundleIconFile</key><string>lidly.icns</string>
 <key>CFBundleName</key><string>lidly</string>
 <key>CFBundleIdentifier</key><string>local.tane.lidly</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSUIElement</key><true/>
 <key>NSAppSleepDisabled</key><true/>
 </dict></plist>
